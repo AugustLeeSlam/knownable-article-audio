@@ -1,0 +1,45 @@
+name: Render Arabic article narration
+on:
+  push:
+    branches: [arabic-article-render]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install renderer
+        run: pip install piper-tts==1.8.0 onnx==1.23.2 regex==2026.11.25 lameenc==1.8.1
+      - name: Fetch pinned Arabic voice
+        run: |
+          base=https://huggingface.co/vadimbelsky/arabic-emirati-female-piper/resolve/f89f1aec8e6486871ffdf8d878c5a39eaf918d60
+          curl -fLsS --retry 4 "$base/arabic-emirati-female-model.onnx" -o emirati.onnx
+          curl -fLsS --retry 4 "$base/arabic-emirati-female-model.onnx.json" -o emirati.onnx.json
+      - name: Render assigned articles
+        env:
+          SHARD: "${{ matrix.shard }}"
+        run: |
+          python - <<'PY'
+          import json, os
+          data = sorted(json.load(open("manuscripts.json", encoding="utf-8")).items())
+          chosen = dict(data[int(os.environ["SHARD"])::20])
+          with open("assigned.json", "w", encoding="utf-8") as f:
+              json.dump(chosen, f, ensure_ascii=False)
+          PY
+          python render-arabic-narration.py assigned.json emirati.onnx recordings --workers 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arabic-narration-${{ matrix.shard }}
+          path: recordings
+          retention-days: 3
+          compression-level: 0
