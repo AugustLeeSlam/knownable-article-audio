@@ -84,7 +84,7 @@ class EditionsTest(unittest.TestCase):
             timing = timing_path(SLUG, REV, DIGEST)
             timing.parent.mkdir(parents=True)
             raw = json.dumps({"version": 1, "bodySha256": REV, "audioSha256": DIGEST,
-                              "cues": [{"startMs": 46, "endMs": 250, "text": "Public."}]}).encode()
+                              "cues": [{"startMs": 46, "endMs": 250, "text": "Public.", "words": [[48, 245, 0, 6]]}]}).encode()
             timing.write_bytes(raw)
             self.assertEqual(existing_asset(story, [asset]), (DIGEST, 96000, raw))
             renderer = Mock()
@@ -97,8 +97,8 @@ class EditionsTest(unittest.TestCase):
     def test_only_matching_complete_timings_are_saved_with_new_audio(self):
         story = Story(SLUG, REV, DIGEST, "", ["First.", "Second."])
         plan = {"slug": SLUG, "revision": REV, "spoken": DIGEST}
-        cues = [{"startMs": 46, "endMs": 1150, "text": "First."},
-                {"startMs": 1570, "endMs": 3400, "text": "Second."}]
+        cues = [{"startMs": 46, "endMs": 1150, "text": "First.", "words": [[50, 1120, 0, 5]]},
+                {"startMs": 1570, "endMs": 3400, "text": "Second.", "words": [[1590, 3270, 0, 6]]}]
         def render(lines, path):
             path.write_bytes(bytes(32000))
             return cues
@@ -111,7 +111,10 @@ class EditionsTest(unittest.TestCase):
             self.assertEqual(data["cues"], cues)
             for change in ({"audioSha256": REV}, {"cues": cues[:1]}, {"cues": cues[::-1]},
                            {"cues": [cues[0], dict(cues[1], startMs=1000)]},
-                           {"cues": [cues[0], dict(cues[1], endMs=5000)]}):
+                           {"cues": [cues[0], dict(cues[1], endMs=5000)]},
+                           {"cues": [cues[0], dict(cues[1], words=[])]},
+                           {"cues": [cues[0], dict(cues[1], words=[[1550, 2100, 0, 6]])]},
+                           {"cues": [cues[0], dict(cues[1], words=[[1600, 2100, 0, 10]])]}):
                 with self.assertRaises(ValueError):
                     validate_timing({**data, **change}, story, digest, 32000)
 
@@ -120,7 +123,7 @@ class EditionsTest(unittest.TestCase):
         plan = {"slug": SLUG, "revision": REV, "spoken": DIGEST}
         def render(lines, path):
             path.write_bytes(bytes(32000))
-            return [{"startMs": 46, "endMs": 500, "text": "Public."}]
+            return [{"startMs": 46, "endMs": 500, "text": "Public.", "words": [[50, 450, 0, 6]]}]
         with tempfile.TemporaryDirectory() as tmp, patch("editions.release_assets", return_value=[]), patch("editions.gh"), patch("editions.verify_public", side_effect=OSError("unavailable")):
             with self.assertRaises(OSError):
                 publish_story(plan, Path(tmp), render, lambda slug: story)

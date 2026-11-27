@@ -195,6 +195,20 @@ def validate_timing(data, story, digest, audio_size):
         start, end = cue.get("startMs"), cue.get("endMs")
         if type(start) is not int or type(end) is not int or not previous <= start < end <= audio_size / 8:
             raise ValueError("Invalid cue on the encoded recording timeline")
+        words = cue.get("words")
+        if not isinstance(words, list) or not words:
+            raise ValueError("The spoken passage is missing word timing")
+        transcript = cue["text"].encode("utf-16-le")
+        previous_time, previous_offset = start, 0
+        for word in words:
+            if not isinstance(word, list) or len(word) != 4 or any(type(n) is not int for n in word):
+                raise ValueError("Malformed word timing")
+            begin, finish, left, right = word
+            if not (previous_time <= begin < finish <= end and previous_offset <= left < right <= len(transcript) // 2):
+                raise ValueError("Word timing falls outside the passage")
+            if not transcript[left*2:right*2].decode("utf-16-le").strip():
+                raise ValueError("Word timing points to whitespace")
+            previous_time, previous_offset = finish, right
         previous = end
 
 
@@ -243,7 +257,10 @@ def existing_asset(story, assets):
             sidecar = timing_path(story.slug, story.revision, digest)
             if sidecar.is_file():
                 raw = sidecar.read_bytes()
-                validate_timing(json.loads(raw), story, digest, asset["size"])
+                data = json.loads(raw)
+                if not all(cue.get("words") for cue in data.get("cues", [])):
+                    continue
+                validate_timing(data, story, digest, asset["size"])
                 return digest, asset["size"], raw
     return None
 
@@ -321,10 +338,11 @@ def main():
     def render(lines, path):
         nonlocal speaker
         from render import load_model, write_audio
+        from narration_words import align_words
         if speaker is None:
             speaker = load_model(Path(".models"))
         _, cues = write_audio(speaker, lines, path)
-        return cues
+        return align_words(path, cues)
     failures = []
     with tempfile.TemporaryDirectory() as folder:
         for item in plan:
