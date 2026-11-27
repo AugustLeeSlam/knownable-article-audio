@@ -51,8 +51,15 @@ def write_audio(speaker, lines, path):
     encoder.set_quality(2)
     style = speaker.get_voice_style("bf_emma")
     samples = 0
+    cues = []
+    # Raw LAME CBR streams carry no gapless header. Their decoded timeline
+    # includes 576 encoder samples and 529 decoder samples before input PCM.
+    def milliseconds(position):
+        return round((position + 1105) * 1000 / 24000)
+
     with path.open("wb") as out:
         for i,line in enumerate(lines):
+            start = samples
             # Preserve the known local pronunciations for two proper names.
             text = re.sub(r"\bReem Island\b","Ream Island",line)
             text = re.sub(r"\bSheikha Fatima\b","Sheikha Faatima",text)
@@ -67,6 +74,9 @@ def write_audio(speaker, lines, path):
                     pcm=(np.clip(wave,-1,1)*32767).astype("<i2")
                     out.write(encoder.encode(pcm.tobytes()))
                     samples += pcm.size
+            if start == samples:
+                raise ValueError("No speech generated for a narrative block")
+            cues.append({"startMs": milliseconds(start), "endMs": milliseconds(samples), "text": line})
             if i+1<len(lines):
                 out.write(encoder.encode(bytes(10080*2)))
                 samples += 10080
@@ -76,7 +86,7 @@ def write_audio(speaker, lines, path):
         raise ValueError("MP3 frame validation failed")
     if samples < 24000 or abs(len(encoded)/8000 - samples/24000)>0.15:
         raise ValueError("MP3 duration does not match synthesized speech")
-    return samples / 24000
+    return samples / 24000, cues
 
 
 def article(entry):
@@ -109,7 +119,7 @@ def run(shard, models, output, check_only):
         if speaker is None:
             speaker=load_model(models)
         temp=output/(slug+".part")
-        seconds=write_audio(speaker,lines,temp)
+        seconds,_=write_audio(speaker,lines,temp)
         digest=sha(temp)
         path=output/f"{slug}.{digest[:12]}.mp3"
         temp.replace(path)

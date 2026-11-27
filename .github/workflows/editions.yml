@@ -48,7 +48,7 @@ jobs:
           if ! git diff --quiet -- editions.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -- editions.json
+            git add -- editions.json timings/
             git commit -m "Publish verified article audio receipts"
             git push origin HEAD:main
           fi

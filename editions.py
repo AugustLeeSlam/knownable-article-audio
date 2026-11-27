@@ -102,6 +102,9 @@ def asset_visible(slug, entry):
     digest, tag = entry["audioSha256"], entry["tag"]
     if not re.fullmatch(SHA, digest) or tag != asset_tag(entry["revision"]):
         return False
+    timing = timing_path(slug, entry["revision"], digest)
+    if not timing.is_file() or hashlib.sha256(timing.read_bytes()).hexdigest() != entry.get("timingSha256"):
+        return False
     url = public_url(slug, digest, tag)
     try:
         with urlopen(Request(url, method="HEAD"), timeout=20) as response:
@@ -176,6 +179,25 @@ def file_name(slug, digest):
     return f"{slug}.{digest[:12]}.mp3"
 
 
+def timing_path(slug, revision, digest):
+    return MANIFEST.parent / "timings" / revision / f"{slug}.{digest[:12]}.json"
+
+
+def validate_timing(data, story, digest, audio_size):
+    if (data.get("version") != 1 or data.get("bodySha256") != story.revision
+            or data.get("audioSha256") != digest):
+        raise ValueError("Timing belongs to a different recording")
+    cues = data.get("cues")
+    if not isinstance(cues, list) or not cues or [c.get("text") for c in cues] != story.lines:
+        raise ValueError("Timing does not cover the published narrative")
+    previous = 0
+    for cue in cues:
+        start, end = cue.get("startMs"), cue.get("endMs")
+        if type(start) is not int or type(end) is not int or not previous <= start < end <= audio_size / 8:
+            raise ValueError("Invalid cue on the encoded recording timeline")
+        previous = end
+
+
 def asset_tag(revision):
     # Predictable from the source revision even if an earlier manifest push was interrupted.
     return "editions-" + revision[:2]
@@ -218,7 +240,11 @@ def existing_asset(story, assets):
         digest = (asset.get("digest") or "").removeprefix("sha256:")
         if (asset.get("label") == label and re.fullmatch(SHA, digest)
                 and asset["name"] == file_name(story.slug, digest)):
-            return digest, asset["size"]
+            sidecar = timing_path(story.slug, story.revision, digest)
+            if sidecar.is_file():
+                raw = sidecar.read_bytes()
+                validate_timing(json.loads(raw), story, digest, asset["size"])
+                return digest, asset["size"], raw
     return None
 
 
@@ -230,10 +256,10 @@ def publish_story(expected, workdir, render, fetch=fetch_story):
     assets = release_assets(tag)
     existing = existing_asset(story, assets)
     if existing:
-        digest, size = existing
+        digest, size, raw = existing
     else:
         path = workdir / (story.slug + ".part")
-        render(story.lines, path)
+        cues = render(story.lines, path)
         latest = fetch(story.slug)
         if not matches(latest, expected) or latest.bundled == latest.revision:
             return None
@@ -241,8 +267,11 @@ def publish_story(expected, workdir, render, fetch=fetch_story):
         target = workdir / file_name(story.slug, digest)
         path.replace(target)
         size = target.stat().st_size
-        # Never replace previously published bytes. The label lets a retry
-        # finish the manifest update even after an interrupted upload.
+        data = {"version": 1, "bodySha256": story.revision, "audioSha256": digest, "cues": cues}
+        validate_timing(data, story, digest, size)
+        raw = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf8")
+        # A retry with no verified timing renders a fresh pair. Never attach
+        # newly measured timestamps to another run's immutable audio.
         same = next((asset for asset in assets if asset["name"] == target.name), None)
         if same:
             if same.get("digest") != "sha256:" + digest or same["size"] != size:
@@ -253,7 +282,13 @@ def publish_story(expected, workdir, render, fetch=fetch_story):
     latest = fetch(story.slug)
     if not matches(latest, expected) or latest.bundled == latest.revision:
         return None
-    return {"revision": story.revision, "audioSha256": digest, "tag": tag}
+    sidecar = timing_path(story.slug, story.revision, digest)
+    if sidecar.exists() and sidecar.read_bytes() != raw:
+        raise ValueError("An existing timing file has different immutable bytes")
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_bytes(raw)
+    return {"revision": story.revision, "audioSha256": digest, "tag": tag,
+            "timingSha256": hashlib.sha256(raw).hexdigest()}
 
 
 def save_manifest(data):
@@ -288,7 +323,8 @@ def main():
         from render import load_model, write_audio
         if speaker is None:
             speaker = load_model(Path(".models"))
-        write_audio(speaker, lines, path)
+        _, cues = write_audio(speaker, lines, path)
+        return cues
     failures = []
     with tempfile.TemporaryDirectory() as folder:
         for item in plan:

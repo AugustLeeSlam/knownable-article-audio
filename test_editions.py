@@ -1,3 +1,5 @@
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +7,8 @@ from unittest.mock import Mock, patch
 
 from article_text import fingerprint
 from editions import (BATCH, HOST, Story, asset_tag, discover, existing_asset, file_name, limited_batch,
-                      matches, needs_audio, parse_story, publish_story, slugs_from_sitemap)
+                      matches, needs_audio, parse_story, publish_story, slugs_from_sitemap,
+                      timing_path, validate_timing)
 
 SLUG = "one-public-story"
 REV = "a" * 64
@@ -76,19 +79,48 @@ class EditionsTest(unittest.TestCase):
         plan = {"slug": SLUG, "revision": REV, "spoken": DIGEST}
         asset = {"label": REV + "." + DIGEST, "digest": "sha256:" + DIGEST,
                  "name": file_name(SLUG, DIGEST), "size": 96000}
-        self.assertEqual(existing_asset(story, [asset]), (DIGEST, 96000))
-        with tempfile.TemporaryDirectory() as tmp, patch("editions.release_assets", return_value=[asset]), patch("editions.verify_public") as verify:
+        with tempfile.TemporaryDirectory() as tmp, patch("editions.MANIFEST", Path(tmp) / "editions.json"), patch("editions.release_assets", return_value=[asset]), patch("editions.verify_public") as verify:
+            self.assertIsNone(existing_asset(story, [asset]))
+            timing = timing_path(SLUG, REV, DIGEST)
+            timing.parent.mkdir(parents=True)
+            raw = json.dumps({"version": 1, "bodySha256": REV, "audioSha256": DIGEST,
+                              "cues": [{"startMs": 46, "endMs": 250, "text": "Public."}]}).encode()
+            timing.write_bytes(raw)
+            self.assertEqual(existing_asset(story, [asset]), (DIGEST, 96000, raw))
             renderer = Mock()
             receipt = publish_story(plan, Path(tmp), renderer, lambda slug: story)
             renderer.assert_not_called()
             verify.assert_called_once_with(SLUG, DIGEST, asset_tag(REV), 96000)
-            self.assertEqual(receipt, {"revision": REV, "audioSha256": DIGEST, "tag": "editions-aa"})
+            self.assertEqual(receipt, {"revision": REV, "audioSha256": DIGEST, "tag": "editions-aa",
+                                       "timingSha256": hashlib.sha256(raw).hexdigest()})
+
+    def test_only_matching_complete_timings_are_saved_with_new_audio(self):
+        story = Story(SLUG, REV, DIGEST, "", ["First.", "Second."])
+        plan = {"slug": SLUG, "revision": REV, "spoken": DIGEST}
+        cues = [{"startMs": 46, "endMs": 1150, "text": "First."},
+                {"startMs": 1570, "endMs": 3400, "text": "Second."}]
+        def render(lines, path):
+            path.write_bytes(bytes(32000))
+            return cues
+        with tempfile.TemporaryDirectory() as tmp, patch("editions.MANIFEST", Path(tmp) / "editions.json"), patch("editions.release_assets", return_value=[]), patch("editions.gh"), patch("editions.verify_public"):
+            receipt = publish_story(plan, Path(tmp), render, lambda slug: story)
+            digest = receipt["audioSha256"]
+            raw = timing_path(SLUG, REV, digest).read_bytes()
+            self.assertEqual(receipt["timingSha256"], hashlib.sha256(raw).hexdigest())
+            data = json.loads(raw)
+            self.assertEqual(data["cues"], cues)
+            for change in ({"audioSha256": REV}, {"cues": cues[:1]}, {"cues": cues[::-1]},
+                           {"cues": [cues[0], dict(cues[1], startMs=1000)]},
+                           {"cues": [cues[0], dict(cues[1], endMs=5000)]}):
+                with self.assertRaises(ValueError):
+                    validate_timing({**data, **change}, story, digest, 32000)
 
     def test_failed_public_validation_does_not_create_receipt(self):
         story = Story(SLUG, REV, DIGEST, "", ["Public."])
         plan = {"slug": SLUG, "revision": REV, "spoken": DIGEST}
         def render(lines, path):
-            path.write_bytes(b"sample bytes")
+            path.write_bytes(bytes(32000))
+            return [{"startMs": 46, "endMs": 500, "text": "Public."}]
         with tempfile.TemporaryDirectory() as tmp, patch("editions.release_assets", return_value=[]), patch("editions.gh"), patch("editions.verify_public", side_effect=OSError("unavailable")):
             with self.assertRaises(OSError):
                 publish_story(plan, Path(tmp), render, lambda slug: story)
