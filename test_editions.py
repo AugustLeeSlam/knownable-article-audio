@@ -114,7 +114,9 @@ class EditionsTest(unittest.TestCase):
                            {"cues": [cues[0], dict(cues[1], endMs=5000)]},
                            {"cues": [cues[0], dict(cues[1], words=[])]},
                            {"cues": [cues[0], dict(cues[1], words=[[1550, 2100, 0, 6]])]},
-                           {"cues": [cues[0], dict(cues[1], words=[[1600, 2100, 0, 10]])]}):
+                           {"cues": [cues[0], dict(cues[1], words=[[1600, 2100, 0, 10]])]},
+                           {"cues": [cues[0], dict(cues[1], words=[[1600, 2100, 1, 6]])]},
+                           {"cues": [cues[0], dict(cues[1], words=[[1600, 2100, 0, 4]])]}):
                 with self.assertRaises(ValueError):
                     validate_timing({**data, **change}, story, digest, 32000)
 

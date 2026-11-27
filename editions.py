@@ -206,9 +206,13 @@ def validate_timing(data, story, digest, audio_size):
             begin, finish, left, right = word
             if not (previous_time <= begin < finish <= end and previous_offset <= left < right <= len(transcript) // 2):
                 raise ValueError("Word timing falls outside the passage")
+            if any(c.isalnum() for c in transcript[previous_offset*2:left*2].decode("utf-16-le")):
+                raise ValueError("The word sequence skipped printed text")
             if not transcript[left*2:right*2].decode("utf-16-le").strip():
                 raise ValueError("Word timing points to whitespace")
             previous_time, previous_offset = finish, right
+        if any(c.isalnum() for c in transcript[previous_offset*2:].decode("utf-16-le")):
+            raise ValueError("The word sequence missed the end of the passage")
         previous = end
 
 

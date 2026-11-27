@@ -24,6 +24,7 @@ WORD = re.compile(
     r"|(?:[^\W\d_]\.){2,}"
     r"|(?:[^\W_]+)|[&+=×÷]", re.UNICODE)
 SEPARATOR = Separator(phone="|", word=" ", syllable="")
+PADDING_MS = 120
 IPA = {
     "a":"AE", "æ":"AE", "ɑ":"AA", "ɐ":"AH", "ɒ":"AA", "ə":"AH", "ɚ":"ER",
     "ɜ":"ER", "ɛ":"EH", "e":"EH", "ɪ":"IH", "i":"IY", "ʊ":"UH", "u":"UW",
@@ -46,10 +47,10 @@ def _utf16_positions(text):
 
 
 class WordAligner:
-    def __init__(self):
+    def __init__(self, phone_insertion=1.0):
         Tokenizer()  # Configure the same eSpeak library and language data as Emma.
         self.voice = EspeakBackend("en-gb", with_stress=False, preserve_punctuation=True)
-        self.decoder = Decoder(lm=None, loglevel="ERROR", samprate=16000)
+        self.decoder = Decoder(lm=None, loglevel="ERROR", samprate=16000, pip=phone_insertion)
         self.pronunciations = {}
 
     def label(self, value):
@@ -98,32 +99,54 @@ class WordAligner:
                 words.append((label, spans[match.start()], spans[match.end()]))
         return words
 
+    def decode(self, pcm, words):
+        self.decoder.set_align_text(" ".join(word[0] for word in words))
+        self.decoder.start_utt()
+        # The acoustic frontend needs context on both edges. Without this
+        # quiet tail a trailing word can merge into the end state.
+        silence = bytes(PADDING_MS * 32)
+        self.decoder.process_raw(silence + pcm + silence, False, True)
+        self.decoder.end_utt()
+        return [(re.sub(r"\(\d+\)$", "", seg.word), seg.start_frame * 10 - PADDING_MS,
+                 (seg.end_frame + 1) * 10 - PADDING_MS)
+                for seg in (self.decoder.seg() or []) if not seg.word.startswith(("<", "["))]
+
     def align(self, path, cues):
         audio = miniaudio.decode(Path(path).read_bytes(), nchannels=1, sample_rate=16000,
                                  output_format=miniaudio.SampleFormat.SIGNED16).samples
         result = []
-        for cue in cues:
+        for index, cue in enumerate(cues):
             start, end = cue["startMs"], cue["endMs"]
             words = self.words(cue["text"])
             if not words:
                 result.append({**cue, "words": []})
                 continue
-            self.decoder.set_align_text(" ".join(w[0] for w in words))
-            self.decoder.start_utt()
-            # The acoustic frontend needs context on both edges. Without this
-            # short quiet tail a trailing word can merge into its end state.
-            padding_ms = 120
-            silence = bytes(padding_ms * 32)
-            self.decoder.process_raw(silence + audio[start * 16:end * 16].tobytes() + silence, False, True)
-            self.decoder.end_utt()
-            segments = [s for s in self.decoder.seg() if not s.word.startswith(("<", "["))]
-            labels = [re.sub(r"\(\d+\)$", "", s.word) for s in segments]
-            if labels != [word[0] for word in words]:
+            pcm = audio[start * 16:end * 16].tobytes()
+            expected = [word[0] for word in words]
+            segments = self.decode(pcm, words)
+            if [s[0] for s in segments] != expected and index + 1 < len(cues):
+                # Similar adjacent sounds at the very end of a passage may
+                # merge. Decode continuously into the next recorded passage;
+                # its words anchor the ending, but only this cue is returned.
+                following = cues[index + 1]
+                more = self.words(following["text"])
+                context = audio[start * 16:following["endMs"] * 16].tobytes()
+                longer = self.decode(context, words + more)
+                if more and len(longer) > len(words) and longer[len(words)][0] == more[0][0]:
+                    segments = longer[:len(words)]
+            if [s[0] for s in segments] != expected:
+                # At the end of a recording there is no following word. A
+                # second acoustic search rewards retaining every source phone.
+                alternative = _alternative()
+                words = alternative.words(cue["text"])
+                expected = [word[0] for word in words]
+                segments = alternative.decode(pcm, words)
+            if [s[0] for s in segments] != expected:
                 raise ValueError(f"Acoustic alignment incomplete at {start}ms: {cue['text'][:70]}")
             aligned = []
-            for segment, (_, first, last) in zip(segments, words):
-                onset = max(start, start + segment.start_frame * 10 - padding_ms)
-                offset = min(end, start + (segment.end_frame + 1) * 10 - padding_ms)
+            for (_, begin, finish), (_, first, last) in zip(segments, words):
+                onset = max(start, start + begin)
+                offset = min(end, start + finish)
                 if not start <= onset < offset <= end:
                     raise ValueError("Word boundary exceeds the recording segment")
                 aligned.append([onset, offset, first, last])
@@ -134,6 +157,11 @@ class WordAligner:
 @lru_cache(maxsize=1)
 def _aligner():
     return WordAligner()
+
+
+@lru_cache(maxsize=1)
+def _alternative():
+    return WordAligner(phone_insertion=10.0)
 
 
 def align_words(audio_path, cues):
