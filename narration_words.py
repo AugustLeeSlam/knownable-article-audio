@@ -22,7 +22,7 @@ WORD = re.compile(
     r"(?:[$£€]?\d+(?:[.,:]\d+)*(?:['’][^\W\d_]+|[%‰]|[^\W\d_]+)?)"
     r"|(?:[^\W\d_]+\d*['’][^\W_]+)"
     r"|(?:[^\W\d_]\.){2,}"
-    r"|(?:[^\W_]+)|[&+=×÷]", re.UNICODE)
+    r"|(?:[^\W_]+)|[&+=×÷/−]", re.UNICODE)
 SEPARATOR = Separator(phone="|", word=" ", syllable="")
 PADDING_MS = 120
 IPA = {
