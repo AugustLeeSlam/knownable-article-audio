@@ -46,6 +46,11 @@ def _utf16_positions(text):
     return positions
 
 
+def _matches(segments, words, duration_ms):
+    return ([part[0] for part in segments] == [word[0] for word in words]
+            and all(max(0, begin) < min(duration_ms, finish) for _, begin, finish in segments))
+
+
 class WordAligner:
     def __init__(self, phone_insertion=1.0):
         Tokenizer()  # Configure the same eSpeak library and language data as Emma.
@@ -122,9 +127,9 @@ class WordAligner:
                 result.append({**cue, "words": []})
                 continue
             pcm = audio[start * 16:end * 16].tobytes()
-            expected = [word[0] for word in words]
+            duration = end - start
             segments = self.decode(pcm, words)
-            if [s[0] for s in segments] != expected and index + 1 < len(cues):
+            if not _matches(segments, words, duration) and index + 1 < len(cues):
                 # Similar adjacent sounds at the very end of a passage may
                 # merge. Decode continuously into the next recorded passage;
                 # its words anchor the ending, but only this cue is returned.
@@ -134,14 +139,13 @@ class WordAligner:
                 longer = self.decode(context, words + more)
                 if more and len(longer) > len(words) and longer[len(words)][0] == more[0][0]:
                     segments = longer[:len(words)]
-            if [s[0] for s in segments] != expected:
+            if not _matches(segments, words, duration):
                 # At the end of a recording there is no following word. A
                 # second acoustic search rewards retaining every source phone.
                 alternative = _alternative()
                 words = alternative.words(cue["text"])
-                expected = [word[0] for word in words]
                 segments = alternative.decode(pcm, words)
-            if [s[0] for s in segments] != expected:
+            if not _matches(segments, words, duration):
                 raise ValueError(f"Acoustic alignment incomplete at {start}ms: {cue['text'][:70]}")
             aligned = []
             for (_, begin, finish), (_, first, last) in zip(segments, words):
