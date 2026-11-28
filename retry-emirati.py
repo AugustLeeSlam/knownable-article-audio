@@ -12,6 +12,8 @@ repo = 'AugustLeeSlam/knownable-article-audio'
 plan = json.loads(Path('retry-edition.json').read_text())
 batch = plan['batches'][int(sys.argv[1])]
 os.environ['EMIRATI_TAKE'] = ':'+plan.get('purpose','retry')+'-'+str(int(plan['attempt']))
+review=Path(os.environ['RUNNER_TEMP'])/'numeric-evidence'
+os.environ['EMIRATI_REVIEW_FIGURES']=str(review)
 if plan.get('purpose')=='word-timing':os.environ['EMIRATI_STRICT_WORDS']='1'
 manuscripts = json.loads(Path('manuscripts.json').read_text())
 assigned = {slug: manuscripts[slug] for slug in batch}
@@ -40,4 +42,8 @@ for artifact in sorted(sources):
     archive.unlink()
 Path('manuscripts.json').write_text(json.dumps(assigned,ensure_ascii=False),encoding='utf-8')
 print(f'{len(batch)} articles, {restored} previously verified speech passages restored.',flush=True)
-subprocess.run([sys.executable,'publish-emirati.py','all','0','1'],check=True)
+result=subprocess.run([sys.executable,'publish-emirati.py','all','0','1'])
+if result.returncode and review.is_dir():
+    for path in sorted(review.glob('*.json'),key=lambda p:p.stat().st_mtime)[-20:]:
+        print('Speech review:',path.read_text(encoding='utf8'),flush=True)
+raise SystemExit(result.returncode)

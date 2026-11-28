@@ -1,36 +1,29 @@
 {
-  "attempt": 1,
+  "attempt": 2,
   "purpose": "recording",
   "batches": [
     {
-      "net-yield-vs-gross-abu-dhabi": [
-        15263642386,
-        15265818387
-      ]
-    },
-    {
-      "choosing-between-saadiyat-and-al-raha-beach-for-a-beachfront-family-home": [
-        15269030320
-      ]
-    },
-    {
-      "why-identical-flats-sell-for-different-prices": [
-        15266007106,
-        15268848048
+      "al-hudayriat-island-what-the-leisure-destination-means-for-nearby-property": [
+        15269381548
       ]
     },
     {
       "which-abu-dhabi-districts-have-the-lowest-service-charges-per-square-foot": [
+        15268274957,
         15269030320
       ]
     },
     {
-      "reem-yas-saadiyat-august-2026-recorded-sales-comparison": []
-    },
-    {
       "why-abu-dhabi-property-reports-show-different-numbers": [
         15265017980,
+        15268749121,
         15268780447
+      ]
+    },
+    {
+      "noma-saadiyat-masterplan-reveal-vs-sales-launch": [
+        15265024597,
+        15269248405
       ]
     }
   ]

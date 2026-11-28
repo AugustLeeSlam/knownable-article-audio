@@ -57,6 +57,21 @@ def western(text):
 def values(text):
     return [Decimal(western(m[0]).replace(",", "")) for m in NUMBER.finditer(text)]
 
+def scale_groups(display):
+    """Return the nonzero denomination groups of a single printed whole amount."""
+    numeric = western(display.strip("()[]«»،؛:!؟."))
+    if not NUMBER.fullmatch(numeric) or "." in numeric:
+        return []
+    value = int(numeric.replace(",",""))
+    groups = []
+    factor = 1
+    while value:
+        value, part = divmod(value,1000)
+        if part:
+            groups.append(part*factor)
+        factor *= 1000
+    return list(reversed(groups))
+
 
 def cardinal(text):
     text = western(text).replace(",", "")

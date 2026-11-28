@@ -19,7 +19,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 from faster_whisper.audio import pad_or_trim
 from faster_whisper.tokenizer import Tokenizer
-from emirati_figures import CLOCK, NUMBER, OPERATORS, conversational_figure, pronounce, verified_amount, western
+from emirati_figures import CLOCK, NUMBER, OPERATORS, conversational_figure, pronounce, scale_groups, verified_amount, western
 
 VOICE = "voxcpm2-emirati-editor-v1"
 REFERENCE = "41d698fe3ab2266c7865719386995aac9cdc02bf8f5a67f0f43f89986fbdd4b0"
@@ -41,6 +41,12 @@ class Word:
     end: int
     speech: str
     display: str
+
+
+class UnverifiedFigure(ValueError):
+    def __init__(self, word):
+        self.word = word
+        super().__init__(f"Could not independently verify spoken figure {word.display!r}")
 
 
 def manuscript_chunks(blocks):
@@ -163,9 +169,61 @@ class RecordingStudio:
                         "display":word.display, "speech":word.speech,
                         "recognized":observations.get(word,[]),
                     }, ensure_ascii=False), encoding="utf8")
-            raise ValueError(f"Could not independently verify spoken figure {pending[0][0].display!r}")
+            raise UnverifiedFigure(pending[0][0])
+
+    def record_large_amount(self, word, groups):
+        """Speak the scale groups at their natural pauses, keeping one printed word highlighted."""
+        if sum(groups) != int(western(NUMBER.search(word.display)[0]).replace(",","")):
+            raise ValueError("Spoken denomination groups do not match the printed amount")
+        audio_parts = []
+        samples, first, last = 0, None, 0
+        probabilities = []
+        for index,value in enumerate(groups):
+            printed = f"{value:,}"
+            formal = pronounce(printed)
+            gulf = conversational_figure(formal,printed)
+            readings = [gulf,formal,gulf,formal]
+            for attempt,text in enumerate(readings):
+                phrase = ("و" if index else "") + text
+                part = replace(word, display=printed, speech=phrase)
+                key=f"{word.display}:{index}:{attempt}:{os.environ.get('EMIRATI_TAKE','')}"
+                try:
+                    audio,waveform = self.synthesize([part],int(sha(key.encode())[:7],16))
+                    spans = self.align([part],waveform)
+                    lo,hi,probability = spans[0]
+                    if hi <= lo:
+                        raise ValueError("No spoken timing for the amount")
+                    self.check_figures([part],spans,waveform)
+                    break
+                except ValueError as error:
+                    last_error = error
+            else:
+                raise last_error
+            active = np.flatnonzero(np.abs(audio)>.003)
+            if not active.size:
+                raise ValueError("Silent denomination group")
+            begin = max(0,min(int(active[0]),lo*24)-RATE//16)
+            end = min(len(audio),max(int(active[-1])+1,hi*24)+RATE//16)
+            if first is None:
+                first = max(0,round((samples+lo*24-begin)/24))
+            last = round((samples+min(hi*24,end)-begin)/24)
+            probabilities.append(probability)
+            audio_parts.append(audio[begin:end])
+            samples += end-begin
+            if index+1 < len(groups):
+                pause = np.zeros(RATE//16,dtype=np.float32)
+                audio_parts.append(pause)
+                samples += len(pause)
+        return [(np.concatenate(audio_parts),[word],[(first,last,min(probabilities))])]
 
     def record(self, words, depth=0):
+        for index,word in enumerate(words):
+            groups = scale_groups(word.display)
+            if len(groups) >= 3 and sum(groups) >= 1_000_000_000:
+                before = self.record(words[:index],depth) if index else []
+                amount = self.record_large_amount(word,groups)
+                after = self.record(words[index+1:],depth) if index+1<len(words) else []
+                return before+amount+after
         # A price comparison can expand into a much longer spoken sentence.
         # Give the equation room to breathe at an operator or a clause break.
         lengths = [len(word.speech.split()) for word in words]
@@ -201,6 +259,16 @@ class RecordingStudio:
         if len(words) >= 8 and depth < 2:
             middle = len(words) // 2
             return self.record(words[:middle], depth + 1) + self.record(words[middle:], depth + 1)
+        # If recognition still loses a scale in a short clause, check that
+        # particular amount in denomination groups before another full take.
+        if isinstance(last_error,UnverifiedFigure):
+            for index,word in enumerate(words):
+                groups = scale_groups(word.display)
+                if (word.block,word.start)==(last_error.word.block,last_error.word.start) and len(groups) >= 2:
+                    before = self.record(words[:index],depth) if index else []
+                    amount = self.record_large_amount(word,groups)
+                    after = self.record(words[index+1:],depth) if index+1<len(words) else []
+                    return before+amount+after
         raise last_error
 
 
