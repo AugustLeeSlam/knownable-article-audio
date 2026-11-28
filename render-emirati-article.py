@@ -18,6 +18,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 from faster_whisper.audio import pad_or_trim
 from faster_whisper.tokenizer import Tokenizer
+from emirati_figures import NUMBER, OPERATORS, pronounce, verified_amount
 
 VOICE = "voxcpm2-emirati-editor-v1"
 REFERENCE = "41d698fe3ab2266c7865719386995aac9cdc02bf8f5a67f0f43f89986fbdd4b0"
@@ -38,6 +39,7 @@ class Word:
     start: int
     end: int
     speech: str
+    display: str
 
 
 def manuscript_chunks(blocks):
@@ -49,17 +51,17 @@ def manuscript_chunks(blocks):
         tokens = []
         for match in re.finditer(r"\S+", text):
             raw = match[0]
-            if re.match(r"(?:https?://|www\.)", raw, re.I) or not any(c.isalnum() for c in raw):
+            if re.match(r"(?:https?://|www\.)", raw, re.I) or not (raw in OPERATORS or any(c.isalnum() for c in raw)):
                 continue
             letters = re.fullmatch(r"([^\w]*)([A-Za-z]+)([^\w]*)", raw)
-            spoken = raw
+            spoken = pronounce(raw)
             if letters:
                 before, word, after = letters.groups()
                 spoken = before + PRONUNCIATION.get(word.lower(), word) + after
-            tokens.append(Word(i, offsets[match.start()], offsets[match.end()], spoken))
+            tokens.append(Word(i, offsets[match.start()], offsets[match.end()], spoken, raw))
         for position, word in enumerate(tokens):
             if position == len(tokens) - 1 and not re.search(r"[.!؟!؛:]$", word.speech):
-                word = Word(word.block, word.start, word.end, word.speech + ".")
+                word = Word(word.block, word.start, word.end, word.speech + ".", word.display)
             current.append(word)
             if len(current) >= 34 or (len(current) >= 18 and re.search(r"[.!؟!؛:]$", word.speech)):
                 yield current
@@ -118,12 +120,28 @@ class RecordingStudio:
             raise ValueError(f"Poor speech to text alignment ({coverage:.2f})")
         return spans
 
+    def check_figures(self, words, spans, waveform):
+        numeric = [(w, span) for w, span in zip(words, spans) if NUMBER.search(w.display)]
+        if not numeric:
+            return
+        segments, _ = self.whisper.transcribe(waveform, language="ar", beam_size=4,
+            condition_on_previous_text=False, word_timestamps=True)
+        heard = [w for segment in segments for w in (segment.words or [])]
+        for written, (start, end, _) in numeric:
+            for margin in (0, 100, 200):
+                selected = [w.word for w in heard if start - margin <= 500 * (w.start + w.end) <= end + margin]
+                if verified_amount(written.display, written.speech, " ".join(selected)):
+                    break
+            else:
+                raise ValueError(f"Could not independently verify spoken figure {written.display!r}")
+
     def record(self, words, depth=0):
         for attempt in range(2):
             seed = int(sha((" ".join(w.speech for w in words) + str(attempt)).encode())[:7], 16)
             try:
                 audio, waveform = self.synthesize(words, seed)
                 spans = self.align(words, waveform)
+                self.check_figures(words, spans, waveform)
                 return [(audio, words, spans)]
             except ValueError as error:
                 last_error = error
@@ -181,7 +199,8 @@ def render(studio, slug, blocks, out):
     encode_mp3(np.concatenate(sound), temporary)
     audio_hash = sha(temporary.read_bytes())
     data = {"version": 1, "voiceRevision": VOICE, "referenceSha256": REFERENCE,
-            "bodySha256": revision, "audioSha256": audio_hash, "durationMs": round(samples * 1000 / RATE), "cues": timed}
+            "bodySha256": revision, "audioSha256": audio_hash, "durationMs": round(samples * 1000 / RATE), "cues": timed,
+            "checkedNumericTokens": sum(bool(NUMBER.search(w.display)) for chunk in manuscript_chunks(blocks) for w in chunk)}
     tmp_json = timing.with_suffix(".part.json")
     tmp_json.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     temporary.replace(mp3)
