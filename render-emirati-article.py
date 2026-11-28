@@ -178,11 +178,15 @@ class RecordingStudio:
         audio_parts = []
         samples, first, last = 0, None, 0
         probabilities = []
-        for index,value in enumerate(groups):
+        groups = list(groups)
+        index = 0
+        while index < len(groups):
+            value = groups[index]
             printed = f"{value:,}"
             formal = pronounce(printed)
             gulf = conversational_figure(formal,printed)
-            readings = [gulf,formal,gulf,formal]
+            clear = gulf.replace("ميتين","مِئَتَيْن").replace("اثنا عشر","اثْنَا عَشَر")
+            readings = [gulf,formal,clear,gulf,formal] if clear != gulf else [gulf,formal,gulf,formal]
             for attempt,text in enumerate(readings):
                 phrase = ("و" if index else "") + text
                 part = replace(word, display=printed, speech=phrase)
@@ -198,6 +202,9 @@ class RecordingStudio:
                 except ValueError as error:
                     last_error = error
             else:
+                if 100 < value < 1000 and value % 100:
+                    groups[index:index+1] = [value - value % 100, value % 100]
+                    continue
                 raise last_error
             active = np.flatnonzero(np.abs(audio)>.003)
             if not active.size:
@@ -214,6 +221,7 @@ class RecordingStudio:
                 pause = np.zeros(RATE//16,dtype=np.float32)
                 audio_parts.append(pause)
                 samples += len(pause)
+            index += 1
         return [(np.concatenate(audio_parts),[word],[(first,last,min(probabilities))])]
 
     def record(self, words, depth=0):

@@ -109,6 +109,10 @@ def heard_values(text):
     # Whisper can return Arabic words or either numeral alphabet. Keep numeric
     # and alphabetic runs apart so a spoken date cannot match part of a price.
     text = western(araby.strip_tashkeel(text))
+    # Recognizers sometimes join a dual price to its currency and split the
+    # currency itself. Keep every letter of both words when restoring the boundary.
+    text = re.sub(r"(?<!\w)([أا]لفين|مليونين|مليارين|مئتين)(?:\s*)د\s*ر\s*ه\s*م(?!\w)",
+                  r"\1 درهم", text)
     def variant(m):
         word = m[0]
         if word.startswith("و") and word[1:] in DIALECT:
