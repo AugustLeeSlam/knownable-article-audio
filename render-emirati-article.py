@@ -167,6 +167,29 @@ def encode_mp3(waveform, destination):
             container.mux(packet)
 
 
+def timed_chunk(studio, chunk, scratch):
+    inputs = [(word.block, word.start, word.end, word.display, word.speech) for word in chunk]
+    signature = sha(json.dumps([REFERENCE, VOICE, "checked-figures-1", inputs], ensure_ascii=False).encode())
+    path = scratch / (signature + ".npz")
+    if path.is_file():
+        with np.load(path, allow_pickle=False) as saved:
+            return saved["pcm"].astype(np.float32) / 32768, saved["ranges"].tolist()
+    parts, ranges, samples = [], [], 0
+    for audio, words, spans in studio.record(chunk):
+        offset = round(samples * 1000 / RATE)
+        for word, (start, end, _) in zip(words, spans):
+            if end > start:
+                ranges.append([word.block, offset + start, offset + end, word.start, word.end])
+        parts.extend((audio, np.zeros(RATE // 5, dtype=np.float32)))
+        samples += len(audio) + RATE // 5
+    pcm = np.rint(np.clip(np.concatenate(parts), -1, 32767/32768) * 32768).astype(np.int16)
+    scratch.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".part.npz")
+    np.savez_compressed(temporary, pcm=pcm, ranges=np.asarray(ranges, dtype=np.int32))
+    temporary.replace(path)
+    return pcm.astype(np.float32) / 32768, ranges
+
+
 def render(studio, slug, blocks, out):
     revision = sha("\n\n".join(blocks).encode())
     mp3, timing = out / (slug + ".mp3"), out / (slug + ".json")
@@ -177,14 +200,14 @@ def render(studio, slug, blocks, out):
     sound = []
     cues = [{"text": text, "words": []} for text in blocks]
     samples = 0
+    scratch = out / "unfinished" / slug
     for chunk in manuscript_chunks(blocks):
-        for audio, words, spans in studio.record(chunk):
-            offset = round(samples * 1000 / RATE)
-            for word, (a, b, _) in zip(words, spans):
-                if b > a:
-                    cues[word.block]["words"].append([offset + a, offset + b, word.start, word.end])
-            sound.extend((audio, np.zeros(RATE // 5, dtype=np.float32)))
-            samples += len(audio) + RATE // 5
+        audio, ranges = timed_chunk(studio, chunk, scratch)
+        offset = round(samples * 1000 / RATE)
+        for block, start, end, first, last in ranges:
+            cues[block]["words"].append([offset + start, offset + end, first, last])
+        sound.append(audio)
+        samples += len(audio)
     timed = []
     for cue in cues:
         if not cue["words"]:
@@ -205,6 +228,9 @@ def render(studio, slug, blocks, out):
     tmp_json.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     temporary.replace(mp3)
     tmp_json.replace(timing)
+    for checkpoint in scratch.glob("*.npz"):
+        checkpoint.unlink()
+    scratch.rmdir()
 
 
 if __name__ == "__main__":
