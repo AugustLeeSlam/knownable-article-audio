@@ -1,0 +1,67 @@
+name: Complete remaining Emirati article recordings
+on:
+  push:
+    branches: [emirati-editor-retry]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  weights:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        id: weights
+        with:
+          path: |
+            ${{ runner.temp }}/emirati-editor/model
+            ${{ runner.temp }}/emirati-editor/align
+          key: voxcpm2-editor-7ea3060-whisper-536b066-v1
+      - if: steps.weights.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --quiet cryptography
+          python publish-emirati.py prepare
+  retry:
+    needs: weights
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --quiet faster-whisper==1.2.1 cryptography num2words==0.5.14 PyArabic==0.6.15
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/emirati-editor/model
+            ${{ runner.temp }}/emirati-editor/align
+          key: voxcpm2-editor-7ea3060-whisper-536b066-v1
+      - name: Record articles and check every numeric token
+        env:
+          EMIRATI_REFERENCE_KEY_V1: ${{ secrets.EMIRATI_REFERENCE_KEY_V1 }}
+          PYTHONUNBUFFERED: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          GH_TOKEN: ${{ github.token }}
+          SHARD: ${{ matrix.shard }}
+        run: python retry-emirati.py "$SHARD"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emirati-retry-${{ matrix.shard }}
+          path: |
+            recordings/*.mp3
+            recordings/*.json
+            recordings/unfinished/**/*.npz
+            !recordings/*.part.*
+          if-no-files-found: warn
+          retention-days: 3

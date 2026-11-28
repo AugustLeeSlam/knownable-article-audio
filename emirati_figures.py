@@ -18,6 +18,28 @@ DIALECT = {
 HUNDREDS = {"ثلاث": "ثلاثمائة", "أربع": "أربعمائة", "اربع": "أربعمائة", "خمس": "خمسمائة",
             "ست": "ستمائة", "سبع": "سبعمائة", "ثمان": "ثمانمائة", "تسع": "تسعمائة"}
 
+GULF_FORMS = {
+    "مئتان": "ميتين", "مئتين": "ميتين", "مائتان": "ميتين", "مائتين": "ميتين",
+    "مئتا": "ميتين", "مئتي": "ميتين", "مائتا": "ميتين", "مائتي": "ميتين",
+    "ألفان": "ألفين", "اثنان": "اثنين", "اثنتان": "اثنتين",
+    "عشرون": "عشرين", "ثلاثون": "ثلاثين", "أربعون": "أربعين", "خمسون": "خمسين",
+    "ستون": "ستين", "سبعون": "سبعين", "ثمانون": "ثمانين", "تسعون": "تسعين",
+}
+
+
+def conversational_figure(speech, display=""):
+    for match in NUMBER.finditer(display):
+        numeric = western(match[0]).replace(",", "")
+        whole, dot, fraction = numeric.partition(".")
+        if dot and 1 < len(fraction) <= 3 and not fraction.startswith("0") and not fraction.endswith("0"):
+            spoken = cardinal(whole) + " فاصلة " + cardinal(fraction)
+            speech = speech.replace(cardinal(numeric), spoken, 1)
+    speech = speech.replace("في المئة", "بالمية")
+    def inflect(match):
+        conjunction, term = match.groups()
+        return conjunction + GULF_FORMS.get(term, term.replace("مائة", "مية"))
+    return re.sub(r"(?<!\w)(و?)([\u0621-\u064a]+)(?!\w)", inflect, speech)
+
 
 def western(text):
     return "".join(str(unicodedata.digit(c)) if c.isdecimal() else c for c in text).replace("٫", ".").replace("٬", ",")
@@ -81,11 +103,13 @@ def heard_values(text):
 def verified_amount(display, speech, recognized):
     expected = values(display)
     plain = araby.strip_tashkeel(recognized)
+    if any(mark in display for mark in (".", "٫")):
+        plain = re.sub(r"(?<=\d)\s+([.٫])(?=\d)", r"\1", plain)
     if PERCENT.search(display) and not re.search(r"[%٪]|(?:بالم|في\s*الم)(?:ئة|ائة|ية|يه)", plain):
         return False
     if re.search(r"[-−]\s*\d", display) and not re.search(r"[-−]|سالب|ناقص", plain):
         return False
-    heard = heard_values(recognized)
+    heard = heard_values(plain)
     if heard == expected:
         return True
     if re.search(r"(?:ألف|آلاف|مليون|ملايين|مليار|مليارات)", plain):
@@ -96,19 +120,20 @@ def verified_amount(display, speech, recognized):
     if len(decimal) == 2 and len(expected) == 1:
         whole, digits = decimal
         parts = heard_values(whole)
+        whole_number = int(parts[0]) if len(parts) == 1 and parts[0] == int(parts[0]) else None
         digits = re.split(r"[٪%]|\s+(?:في\s+الم|بالم)", digits)[0].strip()
         units = []
         for word in digits.split():
             part = heard_values(word)
-            if len(part) != 1 or part[0] < 0 or part[0] > 9:
+            if len(part) != 1 or not 0 <= part[0] <= 9 or part[0] != int(part[0]):
                 break
-            units.append(str(part[0]))
+            units.append(str(int(part[0])))
         else:
-            if len(parts) == 1 and units and Decimal(f"{parts[0]}.{''.join(units)}") == expected[0]:
+            if whole_number is not None and units and Decimal(f"{whole_number}.{''.join(units)}") == expected[0]:
                 return True
         fraction = heard_values(digits)
-        if len(parts) == len(fraction) == 1 and not digits.startswith(("صفر", "0", "٠")):
-            if Decimal(f"{parts[0]}.{fraction[0]}") == expected[0]:
+        if whole_number is not None and len(fraction) == 1 and fraction[0] >= 0 and fraction[0] == int(fraction[0]) and not digits.startswith(("صفر", "0", "٠")):
+            if Decimal(f"{whole_number}.{int(fraction[0])}") == expected[0]:
                 return True
     def compact(text):
         return re.sub(r"[^\w]", "", araby.normalize_hamza(araby.strip_tashkeel(western(text))))

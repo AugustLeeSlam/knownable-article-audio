@@ -8,7 +8,7 @@ import os
 import re
 import statistics
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -18,7 +18,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 from faster_whisper.audio import pad_or_trim
 from faster_whisper.tokenizer import Tokenizer
-from emirati_figures import NUMBER, OPERATORS, pronounce, verified_amount
+from emirati_figures import NUMBER, OPERATORS, conversational_figure, pronounce, verified_amount
 
 VOICE = "voxcpm2-emirati-editor-v1"
 REFERENCE = "41d698fe3ab2266c7865719386995aac9cdc02bf8f5a67f0f43f89986fbdd4b0"
@@ -136,13 +136,24 @@ class RecordingStudio:
                 raise ValueError(f"Could not independently verify spoken figure {written.display!r}")
 
     def record(self, words, depth=0):
-        for attempt in range(2):
-            seed = int(sha((" ".join(w.speech for w in words) + str(attempt)).encode())[:7], 16)
+        conversational = [replace(w, speech=conversational_figure(w.speech, w.display)) if NUMBER.search(w.display) else w for w in words]
+        readings = [words, words]
+        if conversational != words:
+            readings.append(conversational)
+        take = os.environ.get("EMIRATI_TAKE", "")
+        for attempt, reading in enumerate(readings):
+            prompt_key = " ".join(w.speech for w in reading) + str(attempt) + take
+            seed = int(sha(prompt_key.encode())[:7], 16)
             try:
-                audio, waveform = self.synthesize(words, seed)
-                spans = self.align(words, waveform)
-                self.check_figures(words, spans, waveform)
-                return [(audio, words, spans)]
+                audio, waveform = self.synthesize(reading, seed)
+                spans = self.align(reading, waveform)
+                if os.environ.get("EMIRATI_STRICT_WORDS") == "1" and any(
+                    end <= start and any(c.isalnum() for c in word.display)
+                    for word, (start, end, _) in zip(reading, spans)
+                ):
+                    raise ValueError("An audible word still needs a timing mark")
+                self.check_figures(reading, spans, waveform)
+                return [(audio, reading, spans)]
             except ValueError as error:
                 last_error = error
         if len(words) >= 8 and depth < 2:
@@ -173,7 +184,11 @@ def timed_chunk(studio, chunk, scratch):
     path = scratch / (signature + ".npz")
     if path.is_file():
         with np.load(path, allow_pickle=False) as saved:
-            return saved["pcm"].astype(np.float32) / 32768, saved["ranges"].tolist()
+            saved_ranges = saved["ranges"].tolist()
+            marked = {(block, first, last) for block, _, _, first, last in saved_ranges}
+            required = {(w.block, w.start, w.end) for w in chunk if any(c.isalnum() for c in w.display)}
+            if os.environ.get("EMIRATI_STRICT_WORDS") != "1" or required <= marked:
+                return saved["pcm"].astype(np.float32) / 32768, saved_ranges
     parts, ranges, samples = [], [], 0
     for audio, words, spans in studio.record(chunk):
         offset = round(samples * 1000 / RATE)
