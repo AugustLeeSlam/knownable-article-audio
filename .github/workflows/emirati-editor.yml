@@ -1,0 +1,28 @@
+name: Publish conversational Emirati article recordings
+on:
+  push:
+    branches: [emirati-editor-edition]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install publishing dependencies
+        run: python -m pip install --disable-pip-version-check faster-whisper==1.2.1 cryptography
+      - name: Record and time the Nawayef pilot
+        env:
+          EMIRATI_REFERENCE_KEY_V1: ${{ secrets.EMIRATI_REFERENCE_KEY_V1 }}
+          PYTHONUNBUFFERED: '1'
+        run: python publish-emirati.py pilot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emirati-editor-pilot
+          path: recordings/
+          if-no-files-found: error
+          retention-days: 3
