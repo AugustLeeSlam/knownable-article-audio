@@ -78,6 +78,8 @@ def main():
                 if group in {"text", "figures"}:
                     edition = {slug: paragraphs for slug, paragraphs in edition.items()
                                if bool(re.search(r"\d", " ".join(paragraphs))) == (group == "figures")}
+                    if group == "figures":
+                        edition.pop(PILOT, None)
                 elif group != "all":
                     raise ValueError("Unknown edition selection")
                 batches = [[] for _ in range(count)]

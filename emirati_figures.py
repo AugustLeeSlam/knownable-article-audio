@@ -13,7 +13,10 @@ DIALECT = {
     "ميتين": "مئتين", "ميتان": "مئتان", "ميه": "مئة", "مية": "مئة",
     "الفين": "ألفين", "اتنين": "اثنين", "اثنين": "اثنين", "تلاتة": "ثلاثة",
     "خمستعش": "خمسة عشر", "اربعميه": "أربعمائة", "اربعمية": "أربعمائة",
+    "مائتان": "مئتان", "مائتين": "مئتين", "ثنان": "اثنان", "ثنين": "اثنين",
 }
+HUNDREDS = {"ثلاث": "ثلاثمائة", "أربع": "أربعمائة", "اربع": "أربعمائة", "خمس": "خمسمائة",
+            "ست": "ستمائة", "سبع": "سبعمائة", "ثمان": "ثمانمائة", "تسع": "تسعمائة"}
 
 
 def western(text):
@@ -54,7 +57,14 @@ def heard_values(text):
     # Whisper can return Arabic words or either numeral alphabet. Keep numeric
     # and alphabetic runs apart so a spoken date cannot match part of a price.
     text = western(araby.strip_tashkeel(text))
-    text = re.sub(r"[\u0621-\u064a]+", lambda m: DIALECT.get(m[0], m[0]), text)
+    def variant(m):
+        word = m[0]
+        if word.startswith("و") and word[1:] in DIALECT:
+            return "و" + DIALECT[word[1:]]
+        return DIALECT.get(word, word)
+    text = re.sub(r"[\u0621-\u064a]+", variant, text)
+    text = re.sub(r"(?<!\w)(و?)(ثلاث|أربع|اربع|خمس|ست|سبع|ثمان|تسع)\s+(?:مئة|مائة)(?!\w)",
+                  lambda m: m[1] + HUNDREDS[m[2]], text)
     result = []
     last = 0
     def spelled(fragment):
@@ -70,9 +80,36 @@ def heard_values(text):
 
 def verified_amount(display, speech, recognized):
     expected = values(display)
+    plain = araby.strip_tashkeel(recognized)
+    if PERCENT.search(display) and not re.search(r"[%٪]|(?:بالم|في\s*الم)(?:ئة|ائة|ية|يه)", plain):
+        return False
+    if re.search(r"[-−]\s*\d", display) and not re.search(r"[-−]|سالب|ناقص", plain):
+        return False
     heard = heard_values(recognized)
     if heard == expected:
         return True
+    if re.search(r"(?:ألف|آلاف|مليون|ملايين|مليار|مليارات)", plain):
+        expanded = NUMBER.sub(lambda m: cardinal(m[0]), plain)
+        if heard_values(expanded) == expected:
+            return True
+    decimal = re.split(r"\s+فاصل[ةه]?\s+", plain, maxsplit=1)
+    if len(decimal) == 2 and len(expected) == 1:
+        whole, digits = decimal
+        parts = heard_values(whole)
+        digits = re.split(r"[٪%]|\s+(?:في\s+الم|بالم)", digits)[0].strip()
+        units = []
+        for word in digits.split():
+            part = heard_values(word)
+            if len(part) != 1 or part[0] < 0 or part[0] > 9:
+                break
+            units.append(str(part[0]))
+        else:
+            if len(parts) == 1 and units and Decimal(f"{parts[0]}.{''.join(units)}") == expected[0]:
+                return True
+        fraction = heard_values(digits)
+        if len(parts) == len(fraction) == 1 and not digits.startswith(("صفر", "0", "٠")):
+            if Decimal(f"{parts[0]}.{fraction[0]}") == expected[0]:
+                return True
     def compact(text):
         return re.sub(r"[^\w]", "", araby.normalize_hamza(araby.strip_tashkeel(western(text))))
     # A zero-padded identifier or a decimal may be spoken digit by digit.
