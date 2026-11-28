@@ -159,8 +159,9 @@ def verified_amount(display, speech, recognized):
         aliases = {1: ("واحدة","وحدة","واحد"), 6: ("ست","ستة"), 8: ("ثمان","ثمانية","تمانية")}
         hours = [CLOCK_HOURS[hour], str(hour), *aliases.get(hour,())]
         fraction = r"(?:ال)?ربع" if minute == 15 else r"(?:ال)?نص(?:ف)?"
-        return bool(re.search(r"(?<!\w)(?:ال)?(?:"+"|".join(map(re.escape,hours))+
-                              r")\s+و\s*"+fraction+r"(?!\w)",phrase))
+        start = r"(?<!\w)(?:ال)?(?:"+"|".join(map(re.escape,hours))+r")\s+و\s*"
+        minutes = r"(?:15|خمس(?:ة)?\s+عشر(?:ة)?)" if minute == 15 else r"(?:30|ثلاث(?:ين|ون))"
+        return bool(re.search(start+r"(?:"+fraction+"|"+minutes+r"\s+دقيق(?:ة|ه))(?!\w)",phrase))
     if any(mark in display for mark in (".", "٫")):
         plain = re.sub(r"(?<=\d)\s+([.٫])(?=\d)", r"\1", plain)
     if PERCENT.search(display) and not re.search(r"[%٪]|(?:بالم|في\s*الم)(?:ئة|ائة|ية|يه)", plain):

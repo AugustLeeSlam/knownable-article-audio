@@ -224,6 +224,26 @@ class RecordingStudio:
             index += 1
         return [(np.concatenate(audio_parts),[word],[(first,last,min(probabilities))])]
 
+    def record_clock(self, word):
+        """Keep a printed clock time together when surrounding figures obscure its reading."""
+        canonical = pronounce(word.display)
+        gulf = canonical.replace("الواحدة","وحدة").replace("والربع","ورُبْع").replace("والنصف","ونِصّ")
+        explicit = canonical.replace("والربع","وخمس عشرة دقيقة").replace("والنصف","وثلاثين دقيقة")
+        readings = [gulf,canonical,explicit,canonical.replace("الربع","الرُّبْع"),gulf]
+        for attempt,reading in enumerate(readings):
+            part = replace(word,speech=reading)
+            key = f"{word.block}:{word.start}:{word.display}:clock:{attempt}:{os.environ.get('EMIRATI_TAKE','')}"
+            try:
+                audio,waveform = self.synthesize([part],int(sha(key.encode())[:7],16))
+                spans = self.align([part],waveform)
+                if spans[0][1] <= spans[0][0]:
+                    raise ValueError("No audible clock reading")
+                self.check_figures([part],spans,waveform)
+                return [(audio,[part],spans)]
+            except ValueError as error:
+                last_error = error
+        raise last_error
+
     def record(self, words, depth=0):
         for index,word in enumerate(words):
             groups = scale_groups(word.display)
@@ -271,8 +291,14 @@ class RecordingStudio:
         # particular amount in denomination groups before another full take.
         if isinstance(last_error,UnverifiedFigure):
             for index,word in enumerate(words):
+                if (word.block,word.start)!=(last_error.word.block,last_error.word.start):
+                    continue
+                if CLOCK.search(western(word.display)):
+                    before = self.record(words[:index],depth) if index else []
+                    after = self.record(words[index+1:],depth) if index+1<len(words) else []
+                    return before+self.record_clock(word)+after
                 groups = scale_groups(word.display)
-                if (word.block,word.start)==(last_error.word.block,last_error.word.start) and len(groups) >= 2:
+                if len(groups) >= 2:
                     before = self.record(words[:index],depth) if index else []
                     amount = self.record_large_amount(word,groups)
                     after = self.record(words[index+1:],depth) if index+1<len(words) else []
