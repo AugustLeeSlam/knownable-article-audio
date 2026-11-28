@@ -43,6 +43,7 @@ def conversational_figure(speech, display=""):
             spoken = cardinal(whole) + " فاصلة " + cardinal(fraction)
             speech = speech.replace(cardinal(numeric), spoken, 1)
     speech = speech.replace("في المئة", "بالمية")
+    speech = re.sub(r"(?<!\w)(ألف|مليون|مليار)(?:اً|ًا)(?!\w)",r"\1",speech)
     def inflect(match):
         conjunction, term = match.groups()
         return conjunction + GULF_FORMS.get(term, term.replace("مائة", "مية"))
@@ -107,7 +108,7 @@ def heard_values(text):
     # Only an explicit preceding count disambiguates the accusative singular
     # from the dual construct when recognition omits the written vowels.
     text = re.sub(r"(?<!\w)(مليار|مليون|ألف)ا(?!\w)", counted_scale, text)
-    text = re.sub(r"(?<!\w)(و?)(ثلاث|أربع|اربع|خمس|ست|سبع|ثمان|تسع)\s+(?:مئة|مائة)(?!\w)",
+    text = re.sub(r"(?<!\w)(و?)(ثلاث|أربع|اربع|خمس|ست|سبع|ثمان|تسع)(?:ة|ية)?\s+(?:مئة|مائة)(?!\w)",
                   lambda m: m[1] + HUNDREDS[m[2]], text)
     result = []
     last = 0
@@ -125,6 +126,8 @@ def heard_values(text):
 def verified_amount(display, speech, recognized):
     expected = values(display)
     plain = araby.strip_tashkeel(recognized)
+    if re.search(r"\d[,٬]\d{3}",display):
+        plain = re.sub(r"(?<=\d)\s+([,٬])(?=\d{3}(?!\d))",r"\1",plain)
     clock = CLOCK.search(western(display))
     if clock:
         hour, minute = map(int, clock.groups())
