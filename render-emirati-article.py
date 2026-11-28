@@ -128,6 +128,7 @@ class RecordingStudio:
 
     def check_figures(self, words, spans, waveform):
         pending = [(w, span) for w, span in zip(words, spans) if NUMBER.search(w.display)]
+        observations = {}
         for spelled_out in (False, True):
             if not pending:
                 return
@@ -146,11 +147,37 @@ class RecordingStudio:
                         break
                 else:
                     remaining.append((written, span))
+                    if os.environ.get("EMIRATI_REVIEW_FIGURES"):
+                        observations.setdefault(written, []).append(" ".join(selected).strip())
             pending = remaining
         if pending:
+            review = os.environ.get("EMIRATI_REVIEW_FIGURES")
+            if review:
+                folder = Path(review)
+                folder.mkdir(parents=True, exist_ok=True)
+                for word, (lo, hi, _) in pending:
+                    clip = waveform[max(0,lo-900)*16:(hi+900)*16]
+                    key = sha(clip.tobytes()+word.display.encode())[:24]
+                    np.savez_compressed(folder / (key+".npz"), waveform=clip)
+                    (folder/(key+".json")).write_text(json.dumps({
+                        "display":word.display, "speech":word.speech,
+                        "recognized":observations.get(word,[]),
+                    }, ensure_ascii=False), encoding="utf8")
             raise ValueError(f"Could not independently verify spoken figure {pending[0][0].display!r}")
 
     def record(self, words, depth=0):
+        # A price comparison can expand into a much longer spoken sentence.
+        # Give the equation room to breathe at an operator or a clause break.
+        lengths = [len(word.speech.split()) for word in words]
+        if sum(lengths) > 44 and len(words) >= 8 and sum(bool(NUMBER.search(w.display)) for w in words) >= 3:
+            middle = sum(lengths) / 2
+            positions = range(3, len(words) - 2)
+            def break_cost(at):
+                natural = (re.search(r"[،,؛:.!؟]$",words[at-1].speech) or
+                           words[at].speech.strip("،,.:") in {"ناقص","زائد","يساوي","يعطي"})
+                return abs(sum(lengths[:at]) - middle) - (5 if natural else 0)
+            cut = min(positions, key=break_cost)
+            return self.record(words[:cut], depth) + self.record(words[cut:], depth)
         conversational = [replace(w, speech=conversational_figure(w.speech, w.display)) if NUMBER.search(w.display) else w for w in words]
         readings = [words, words]
         if conversational != words:
