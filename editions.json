@@ -1,4 +1,16 @@
 {
+  "abu-dhabi-apartment-noise-three-conditions-bedroom-viewing": {
+    "audioSha256": "31645ea73880f14eb98bd17122968600773d9577e3b60d1a3f1f92bf3c4bf9e5",
+    "revision": "178758538cf229dfb426d3422c81e4fb79cc3cf7d571b4582896aba55c1de72b",
+    "tag": "editions-17",
+    "timingSha256": "515f3825b2a783d0ba0a0cb38ce810b05c4ef1617babf8cd579d76bf8233426f"
+  },
+  "dalma-island-ferry-plan-around-the-return-and-delma-museum": {
+    "audioSha256": "d6ff7c810a0f0cf29a4892ce792a9d5c0af8b1cb69394c777b9fcad4f266ac01",
+    "revision": "b94c0653f4528b7beec6042f716d29abba06f0b533623935416ba160dc52633e",
+    "tag": "editions-b9",
+    "timingSha256": "b2a0ae12b52c46ff78a267c3b41895b444d0eb43cf9093547e7e7c79fd3e60a3"
+  },
   "why-consider-wadeem-gardens-villas": {
     "audioSha256": "13a874aeba3743d1d9d81d48260cd994363b643742bf3805766de1a5cc9b22ec",
     "revision": "cdb6c24081abff4c39f03e1ed2da3695832307a9e61fcad48ae89e97301e88cb",
