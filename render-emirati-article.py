@@ -25,7 +25,8 @@ RATE = 24000
 PRONUNCIATION = {
     "nawayef": "نوايف", "hudayriyat": "الحديريات", "modon": "مُدُن",
     "aldar": "الدار", "saadiyat": "سعديات", "reem": "ريم", "yas": "ياس",
-    "dhabi": "ظبي", "abu": "أبو", "adrec": "إيه دي ريك", "aed": "درهم",
+    "dhabi": "ظبي", "abu": "أبو", "adrec": "مركز أبوظبي العقاري", "aed": "درهم",
+    "adgm": "سوق أبوظبي العالمي", "wadeem": "وديم", "gardens": "غاردنز",
     "knownable": "نُوَنَبُل", "east": "إيست", "hill": "هيل", "homes": "هومز",
 }
 sha = lambda value: hashlib.sha256(value).hexdigest()
@@ -195,10 +196,20 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8917")
     parser.add_argument("--only", action="append")
+    parser.add_argument("--continue-on-error", action="store_true")
     args = parser.parse_args()
     manuscripts = json.loads(args.manuscripts.read_text(encoding="utf-8"))
     studio = RecordingStudio(args.alignment_model, args.reference, args.endpoint)
     args.output.mkdir(parents=True, exist_ok=True)
+    failures = []
     for slug in args.only or manuscripts:
-        render(studio, slug, manuscripts[slug], args.output)
-        print("Recorded", slug, flush=True)
+        try:
+            render(studio, slug, manuscripts[slug], args.output)
+            print("Recorded", slug, flush=True)
+        except (ValueError, RuntimeError, OSError) as error:
+            if not args.continue_on_error:
+                raise
+            failures.append(slug)
+            print(f"Recording failed for {slug}: {error}", flush=True)
+    if failures:
+        raise SystemExit("Unfinished articles: " + ", ".join(failures))

@@ -3,8 +3,8 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -12,7 +12,6 @@ import time
 import urllib.request
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from huggingface_hub import hf_hub_download
 
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "emirati-editor"
 ROOT.mkdir(exist_ok=True)
@@ -38,6 +37,12 @@ def fetch(task):
 
 
 def main():
+    tasks = [("ggml-org/VoxCPM2-GGUF", REV, n) for n in WEIGHTS]
+    tasks += [("Systran/faster-whisper-small", WHISPER, n) for n in ["model.bin","config.json","tokenizer.json","vocabulary.txt"]]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(fetch, tasks))
+    if sys.argv[1:] == ["prepare"]:
+        return
     secure = Path("emirati-reference.sealed").read_bytes()
     key = base64.b64decode(os.environ.pop("EMIRATI_REFERENCE_KEY_V1"))
     ref = ROOT / "approved.wav"
@@ -49,10 +54,6 @@ def main():
         assert hashlib.file_digest(src, "sha256").hexdigest() == "7f5a7c2ea9fe5b4ec3ef2af1ece4841f7dd9d82d07f8f96e6f0b4ac4ec46e16e"
     with tarfile.open(tar) as archive:
         archive.extractall(ROOT, filter="data")
-    tasks = [("ggml-org/VoxCPM2-GGUF", REV, n) for n in WEIGHTS]
-    tasks += [("Systran/faster-whisper-small", WHISPER, n) for n in ["model.bin","config.json","tokenizer.json","vocabulary.txt"]]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        list(pool.map(fetch, tasks))
     server = next(ROOT.glob("*/llama-server"))
     env = {**os.environ, "LD_LIBRARY_PATH": str(server.parent), "OPENBLAS_NUM_THREADS": "1"}
     with (ROOT / "server.log").open("w") as log:
@@ -73,7 +74,12 @@ def main():
             if args == ["pilot"]:
                 edition = {PILOT: edition[PILOT]}
             else:
-                shard, count = map(int, args)
+                group, shard, count = args[0], int(args[1]), int(args[2])
+                if group in {"text", "figures"}:
+                    edition = {slug: paragraphs for slug, paragraphs in edition.items()
+                               if bool(re.search(r"\d", " ".join(paragraphs))) == (group == "figures")}
+                elif group != "all":
+                    raise ValueError("Unknown edition selection")
                 batches = [[] for _ in range(count)]
                 weights = [0]*count
                 for slug, paragraphs in sorted(edition.items(), key=lambda kv: -sum(map(len,kv[1]))):
@@ -83,7 +89,7 @@ def main():
                 edition = {s:edition[s] for s in batches[shard]}
             selected = ROOT / "assigned.json"; selected.write_text(json.dumps(edition,ensure_ascii=False))
             print("Synthesis ready;",len(edition),"article(s)", flush=True)
-            subprocess.run([sys.executable,"render-emirati-article.py",str(selected),str(ref),str(ROOT/"align"),"recordings"],check=True,env=env)
+            subprocess.run([sys.executable,"render-emirati-article.py",str(selected),str(ref),str(ROOT/"align"),"recordings","--continue-on-error"],check=True,env=env)
         finally:
             proc.terminate()
             proc.wait(timeout=20)
