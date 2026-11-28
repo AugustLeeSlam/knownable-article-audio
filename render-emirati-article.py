@@ -19,7 +19,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 from faster_whisper.audio import pad_or_trim
 from faster_whisper.tokenizer import Tokenizer
-from emirati_figures import NUMBER, OPERATORS, conversational_figure, pronounce, verified_amount
+from emirati_figures import CLOCK, NUMBER, OPERATORS, conversational_figure, pronounce, verified_amount, western
 
 VOICE = "voxcpm2-emirati-editor-v1"
 REFERENCE = "41d698fe3ab2266c7865719386995aac9cdc02bf8f5a67f0f43f89986fbdd4b0"
@@ -224,12 +224,14 @@ def render(studio, slug, blocks, out):
     revision = sha("\n\n".join(blocks).encode())
     chunks = list(manuscript_chunks(blocks))
     numeric_count = sum(bool(NUMBER.search(w.display)) for chunk in chunks for w in chunk)
+    clock_count = sum(bool(CLOCK.search(western(w.display))) for chunk in chunks for w in chunk)
     mp3, timing = out / (slug + ".mp3"), out / (slug + ".json")
     if timing.is_file() and mp3.is_file():
         existing = json.loads(timing.read_text(encoding="utf-8"))
         current = (existing.get("voiceRevision") == VOICE and existing.get("referenceSha256") == REFERENCE
                    and existing.get("bodySha256") == revision and existing.get("audioSha256") == sha(mp3.read_bytes())
-                   and (not numeric_count or existing.get("checkedNumericTokens") == numeric_count))
+                   and (not numeric_count or existing.get("checkedNumericTokens") == numeric_count)
+                   and (not clock_count or existing.get("checkedClockTokens") == clock_count))
         if current:
             if os.environ.get("EMIRATI_STRICT_WORDS") != "1":
                 return
@@ -271,7 +273,7 @@ def render(studio, slug, blocks, out):
     audio_hash = sha(temporary.read_bytes())
     data = {"version": 1, "voiceRevision": VOICE, "referenceSha256": REFERENCE,
             "bodySha256": revision, "audioSha256": audio_hash, "durationMs": round(samples * 1000 / RATE), "cues": timed,
-            "checkedNumericTokens": numeric_count}
+            "checkedNumericTokens": numeric_count, "checkedClockTokens": clock_count}
     tmp_json = timing.with_suffix(".part.json")
     tmp_json.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     temporary.replace(mp3)

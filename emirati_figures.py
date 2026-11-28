@@ -9,6 +9,10 @@ from pyarabic import araby, number
 NUMBER = re.compile(r"(?:\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫]\d+)?")
 OPERATORS = {"=": "يساوي", "+": "زائد", "×": "في", "÷": "على", "−": "ناقص"}
 PERCENT = re.compile(r"[%٪]")
+CLOCK = re.compile(r"(?<!\d)(1[0-2]|[1-9]):(15|30)(?!\d)")
+CLOCK_HOURS = ("", "الواحدة", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة",
+               "السابعة", "الثامنة", "التاسعة", "العاشرة", "الحادية عشرة", "الثانية عشرة")
+DUAL_AMOUNTS = {200: "مئتين", 2000: "ألفين", 2000000: "مليونين", 2000000000: "مليارين"}
 DIALECT = {
     "ميتين": "مئتين", "ميتان": "مئتان", "ميه": "مئة", "مية": "مئة",
     "الفين": "ألفين", "اتنين": "اثنين", "اثنين": "اثنين", "تلاتة": "ثلاثة",
@@ -57,7 +61,7 @@ def cardinal(text):
     whole, dot, fraction = text.partition(".")
     if len(whole) > 1 and whole[0] == "0" and not dot:
         return " ".join(num2words(int(c), lang="ar") for c in whole)
-    words = num2words(int(whole), lang="ar").replace(" و ", " و")
+    words = DUAL_AMOUNTS.get(int(whole)) or num2words(int(whole), lang="ar").replace(" و ", " و")
     if dot:
         words += " فاصلة " + " ".join(num2words(int(c), lang="ar") for c in fraction)
     return words
@@ -68,6 +72,10 @@ def pronounce(token):
         return OPERATORS[token]
     if not NUMBER.search(token):
         return token
+    clock = CLOCK.search(western(token))
+    if clock:
+        hour, minute = map(int, clock.groups())
+        return CLOCK.sub(CLOCK_HOURS[hour] + (" والربع" if minute == 15 else " والنصف"), western(token))
     speech = NUMBER.sub(lambda m: " " + cardinal(m[0]) + " ", token)
     speech = PERCENT.sub(" في المئة ", speech)
     speech = speech.replace("/", " على ").replace("−", "سالب ")
@@ -114,6 +122,20 @@ def heard_values(text):
 def verified_amount(display, speech, recognized):
     expected = values(display)
     plain = araby.strip_tashkeel(recognized)
+    clock = CLOCK.search(western(display))
+    if clock:
+        hour, minute = map(int, clock.groups())
+        phrase = western(plain)
+        written = re.search(r"(?<!\d)(\d{1,2})\s*:\s*(\d{2})(?!\d)", phrase)
+        if written:
+            return tuple(map(int,written.groups())) == (hour,minute)
+        # Require the hour and its spoken quarter or half. An integer such as
+        # thirty-six cannot confirm six thirty.
+        aliases = {1: ("واحدة","وحدة","واحد"), 6: ("ست","ستة"), 8: ("ثمان","ثمانية","تمانية")}
+        hours = [CLOCK_HOURS[hour], str(hour), *aliases.get(hour,())]
+        fraction = r"(?:ال)?ربع" if minute == 15 else r"(?:ال)?نص(?:ف)?"
+        return bool(re.search(r"(?<!\w)(?:ال)?(?:"+"|".join(map(re.escape,hours))+
+                              r")\s+و\s*"+fraction+r"(?!\w)",phrase))
     if any(mark in display for mark in (".", "٫")):
         plain = re.sub(r"(?<=\d)\s+([.٫])(?=\d)", r"\1", plain)
     if PERCENT.search(display) and not re.search(r"[%٪]|(?:بالم|في\s*الم)(?:ئة|ائة|ية|يه)", plain):
@@ -121,6 +143,12 @@ def verified_amount(display, speech, recognized):
     if re.search(r"[-−]\s*\d", display) and not re.search(r"[-−]|سالب|ناقص", plain):
         return False
     heard = heard_values(plain)
+    if len(expected) == 1 and expected[0] in DUAL_AMOUNTS and re.search(
+        r"(?<!\w)(?:ألفا|الفا|مليونا|مليارا)(?!\w)", plain
+    ):
+        # An unvowelled accusative singular can have the same spelling as a
+        # dual construct. Require an independently recognizable dual or count.
+        return False
     if heard == expected:
         return True
     if re.search(r"(?:ألف|آلاف|مليون|ملايين|مليار|مليارات)", plain):
