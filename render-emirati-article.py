@@ -10,6 +10,7 @@ import statistics
 import urllib.request
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import cached_property
 from pathlib import Path
 
 import av
@@ -120,20 +121,34 @@ class RecordingStudio:
             raise ValueError(f"Poor speech to text alignment ({coverage:.2f})")
         return spans
 
+    @cached_property
+    def numeral_tokens(self):
+        return [-1] + [i for i in range(self.tokenizer.eot)
+                       if any(c.isdecimal() for c in self.tokenizer.decode([i]))]
+
     def check_figures(self, words, spans, waveform):
-        numeric = [(w, span) for w, span in zip(words, spans) if NUMBER.search(w.display)]
-        if not numeric:
-            return
-        segments, _ = self.whisper.transcribe(waveform, language="ar", beam_size=4,
-            condition_on_previous_text=False, word_timestamps=True)
-        heard = [w for segment in segments for w in (segment.words or [])]
-        for written, (start, end, _) in numeric:
-            for margin in (0, 100, 200):
-                selected = [w.word for w in heard if start - margin <= 500 * (w.start + w.end) <= end + margin]
-                if verified_amount(written.display, written.speech, " ".join(selected)):
-                    break
-            else:
-                raise ValueError(f"Could not independently verify spoken figure {written.display!r}")
+        pending = [(w, span) for w, span in zip(words, spans) if NUMBER.search(w.display)]
+        for spelled_out in (False, True):
+            if not pending:
+                return
+            # When a transcriber writes an ambiguous separator, listen again with
+            # digits suppressed so the spoken magnitude can be checked directly.
+            options = {"suppress_tokens": self.numeral_tokens} if spelled_out else {}
+            segments, _ = self.whisper.transcribe(waveform, language="ar", beam_size=4,
+                condition_on_previous_text=False, word_timestamps=True, **options)
+            heard = [w for segment in segments for w in (segment.words or [])]
+            remaining = []
+            for written, span in pending:
+                start, end, _ = span
+                for margin in (0, 100, 200):
+                    selected = [w.word for w in heard if start - margin <= 500*(w.start+w.end) <= end + margin]
+                    if verified_amount(written.display, written.speech, " ".join(selected)):
+                        break
+                else:
+                    remaining.append((written, span))
+            pending = remaining
+        if pending:
+            raise ValueError(f"Could not independently verify spoken figure {pending[0][0].display!r}")
 
     def record(self, words, depth=0):
         conversational = [replace(w, speech=conversational_figure(w.speech, w.display)) if NUMBER.search(w.display) else w for w in words]
@@ -207,16 +222,34 @@ def timed_chunk(studio, chunk, scratch):
 
 def render(studio, slug, blocks, out):
     revision = sha("\n\n".join(blocks).encode())
+    chunks = list(manuscript_chunks(blocks))
+    numeric_count = sum(bool(NUMBER.search(w.display)) for chunk in chunks for w in chunk)
     mp3, timing = out / (slug + ".mp3"), out / (slug + ".json")
     if timing.is_file() and mp3.is_file():
         existing = json.loads(timing.read_text(encoding="utf-8"))
-        if (existing.get("voiceRevision"), existing.get("bodySha256"), existing.get("audioSha256")) == (VOICE, revision, sha(mp3.read_bytes())):
-            return
+        current = (existing.get("voiceRevision") == VOICE and existing.get("referenceSha256") == REFERENCE
+                   and existing.get("bodySha256") == revision and existing.get("audioSha256") == sha(mp3.read_bytes())
+                   and (not numeric_count or existing.get("checkedNumericTokens") == numeric_count))
+        if current:
+            if os.environ.get("EMIRATI_STRICT_WORDS") != "1":
+                return
+            required = [set() for _ in blocks]
+            for chunk in chunks:
+                for word in chunk:
+                    if any(c.isalnum() for c in word.display):
+                        required[word.block].add((word.start, word.end))
+            expected_cues = [(blocks[i], marks) for i, marks in enumerate(required) if marks]
+            saved_cues = existing.get("cues", [])
+            if len(expected_cues) == len(saved_cues) and all(
+                text == cue["text"] and marks <= {(w[2], w[3]) for w in cue["words"]}
+                for (text, marks), cue in zip(expected_cues, saved_cues)
+            ):
+                return
     sound = []
     cues = [{"text": text, "words": []} for text in blocks]
     samples = 0
     scratch = out / "unfinished" / slug
-    for chunk in manuscript_chunks(blocks):
+    for chunk in chunks:
         audio, ranges = timed_chunk(studio, chunk, scratch)
         offset = round(samples * 1000 / RATE)
         for block, start, end, first, last in ranges:
@@ -238,7 +271,7 @@ def render(studio, slug, blocks, out):
     audio_hash = sha(temporary.read_bytes())
     data = {"version": 1, "voiceRevision": VOICE, "referenceSha256": REFERENCE,
             "bodySha256": revision, "audioSha256": audio_hash, "durationMs": round(samples * 1000 / RATE), "cues": timed,
-            "checkedNumericTokens": sum(bool(NUMBER.search(w.display)) for chunk in manuscript_chunks(blocks) for w in chunk)}
+            "checkedNumericTokens": numeric_count}
     tmp_json = timing.with_suffix(".part.json")
     tmp_json.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     temporary.replace(mp3)

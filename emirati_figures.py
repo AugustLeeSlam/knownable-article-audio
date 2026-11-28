@@ -14,9 +14,12 @@ DIALECT = {
     "الفين": "ألفين", "اتنين": "اثنين", "اثنين": "اثنين", "تلاتة": "ثلاثة",
     "خمستعش": "خمسة عشر", "اربعميه": "أربعمائة", "اربعمية": "أربعمائة",
     "مائتان": "مئتان", "مائتين": "مئتين", "ثنان": "اثنان", "ثنين": "اثنين",
+    "مئتا": "مئتان", "مئتي": "مئتين", "مائتا": "مئتان", "مائتي": "مئتين",
+    "ألاف": "آلاف", "الاف": "آلاف",
 }
 HUNDREDS = {"ثلاث": "ثلاثمائة", "أربع": "أربعمائة", "اربع": "أربعمائة", "خمس": "خمسمائة",
             "ست": "ستمائة", "سبع": "سبعمائة", "ثمان": "ثمانمائة", "تسع": "تسعمائة"}
+DIALECT.update({stem+suffix:formal for stem, formal in HUNDREDS.items() for suffix in ("مية", "ميه", "مئة")})
 
 GULF_FORMS = {
     "مئتان": "ميتين", "مئتين": "ميتين", "مائتان": "ميتين", "مائتين": "ميتين",
@@ -85,6 +88,14 @@ def heard_values(text):
             return "و" + DIALECT[word[1:]]
         return DIALECT.get(word, word)
     text = re.sub(r"[\u0621-\u064a]+", variant, text)
+    def counted_scale(m):
+        prior = text[:m.start()].rstrip().rsplit(maxsplit=1)
+        if prior and (NUMBER.fullmatch(prior[-1]) or number.extract_number_phrases(prior[-1])):
+            return m[1]
+        return m[0]
+    # Only an explicit preceding count disambiguates the accusative singular
+    # from the dual construct when recognition omits the written vowels.
+    text = re.sub(r"(?<!\w)(مليار|مليون|ألف)ا(?!\w)", counted_scale, text)
     text = re.sub(r"(?<!\w)(و?)(ثلاث|أربع|اربع|خمس|ست|سبع|ثمان|تسع)\s+(?:مئة|مائة)(?!\w)",
                   lambda m: m[1] + HUNDREDS[m[2]], text)
     result = []
