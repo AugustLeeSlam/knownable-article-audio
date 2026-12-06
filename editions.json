@@ -5,6 +5,12 @@
     "tag": "editions-17",
     "timingSha256": "515f3825b2a783d0ba0a0cb38ce810b05c4ef1617babf8cd579d76bf8233426f"
   },
+  "al-raha-beach-sub-communities-compared-al-zeina-vs-al-bandar-vs-al-muneera": {
+    "audioSha256": "16e0539ee008f4fb9a4dc8e8f71f86f18c566d609852e8233a638b3ceab07f39",
+    "revision": "69fe94a5c0c72aca12057eb946de42ce7cd7aacf474a09ea8a78545982dc7131",
+    "tag": "editions-69",
+    "timingSha256": "a6956ac07d31000325a9aee301d3220bb14544f6727d07a3d2c3774cc12b2a87"
+  },
   "al-wathba-fossil-dunes-and-wetland-two-reserves-check-before-driving": {
     "audioSha256": "8653b7b444ac632425b1d0c3c1780a96dc04aacb1784b7eb67eb5e697ab704d8",
     "revision": "7f4a825c7de9b7a36108dfb002a28d9f5a621fe8ef5d05376730c2701c7197f1",
@@ -16,6 +22,24 @@
     "revision": "b94c0653f4528b7beec6042f716d29abba06f0b533623935416ba160dc52633e",
     "tag": "editions-b9",
     "timingSha256": "b2a0ae12b52c46ff78a267c3b41895b444d0eb43cf9093547e7e7c79fd3e60a3"
+  },
+  "how-to-transfer-utilities-and-close-accounts-when-selling-your-abu-dhabi-home": {
+    "audioSha256": "4cd174685929e9f9e36fe64073d3304bdd93e1e4106176bf1748bbe9e2cd1821",
+    "revision": "009c6848a8509159eec13ea41abaeb5870a04b4fd0e87f9ec20ef183ac6fd4ef",
+    "tag": "editions-00",
+    "timingSha256": "6ff416b16a19117f068b58c05fb22e882625a7bd8f9dd764c422554dc3721467"
+  },
+  "how-to-transfer-utilities-and-set-up-addc-after-buying-in-abu-dhabi": {
+    "audioSha256": "0209ac5ff85482cf0257a26042705ac72e22a0b14b776c4ff79caf6ba92c40d1",
+    "revision": "0fc4fa3829c4aa0298ebe171eda9f85bbb4dfa4048a8a773e170e82c7ca612f1",
+    "tag": "editions-0f",
+    "timingSha256": "5c64d3bdd38639fdabfe2a1775b87cd792f63a401225108b387467b30e1b9d40"
+  },
+  "how-to-verify-a-property-title-on-dari-before-buying-in-abu-dhabi": {
+    "audioSha256": "5523c4102f4ca93fdd3a0178b69a458fd4837dc1918341d0371622de7fa0b934",
+    "revision": "c20ebc9587f1b359d9c5acce46ac15efd4008fb588f85c0b9b1c1d3b4bf4d687",
+    "tag": "editions-c2",
+    "timingSha256": "62e420270227d6c25c891e648f137389cf7aa7122512bc389b9003c871c5e88f"
   },
   "why-consider-wadeem-gardens-villas": {
     "audioSha256": "13a874aeba3743d1d9d81d48260cd994363b643742bf3805766de1a5cc9b22ec",
